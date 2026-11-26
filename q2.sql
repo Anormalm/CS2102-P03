@@ -1,43 +1,36 @@
 -- A container must either be on a ship or in a yard (but not both).
--- insertion to at least ones is logically handled by q1 trigger 
--- this trigger should check whether if insert into container whether in both places
+-- We only need to check that it is not on both stored_at and loaded_on
+-- as combined with the trigger from q1 we gurantee that the container is either
+-- on a ship or on a yard
 
 CREATE OR REPLACE FUNCTION verify_container_not_both()
 RETURNS TRIGGER
 AS
 $$
 BEGIN
-	IF EXISTS (SELECT * from stored_at s WHERE s.iso_6346 = NEW.iso_6346) AND EXISTS (SELECT * from loaded_on ld WHERE ld.iso_6346 = NEW.iso_6346) THEN
-		RAISE EXCEPTION 'Container must not be both on a ship and in a yard';
+    IF EXISTS (SELECT 1 FROM stored_at s WHERE s.iso_6346 = NEW.iso_6346) 
+		AND EXISTS (SELECT 1 FROM loaded_on l WHERE l.iso_6346 = NEW.iso_6346) THEN
+		RAISE EXCEPTION 'Container % cannot be both on a ship or at a yard', NEW.iso_6346;
 	END IF;
-	RETURN NULL;
-	
+
+    RETURN NULL;
 END;
 $$
 LANGUAGE plpgsql;
 
-
--- when container added, check not both
-CREATE CONSTRAINT TRIGGER on_insert_container_both
-AFTER INSERT ON container
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW
-EXECUTE FUNCTION verify_container_not_both();
-
-CREATE CONSTRAINT TRIGGER on_stored_at_modified
+CREATE CONSTRAINT TRIGGER modified_stored_at_not_both
 AFTER INSERT OR UPDATE ON stored_at
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW
 EXECUTE FUNCTION verify_container_not_both();
 
-CREATE CONSTRAINT TRIGGER on_loaded_on_modified
+CREATE CONSTRAINT TRIGGER modified_loaded_on_not_both
 AFTER INSERT OR UPDATE ON loaded_on
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW
 EXECUTE FUNCTION verify_container_not_both();
 
--- Lifan: The first trigger is redundant.
--- AFTER INSERT ON container is unnecessary because inserting
--- a container alone cannot cause it to appear in both tables.
--- DELETE triggers are also unnecessary since deleting a location
--- cannot introduce simultaneous membership in both tables.
+-- Deferred checks inspect the final transaction state. INSERT and UPDATE
+-- on either location table cover every operation that can introduce overlap.
+-- A container INSERT alone or a location DELETE cannot introduce overlap,
+-- so this constraint needs neither a container trigger nor DELETE triggers.
